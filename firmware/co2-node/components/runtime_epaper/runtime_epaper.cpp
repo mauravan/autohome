@@ -59,12 +59,19 @@ void RuntimeEPaper::clear_prev_co2() {
   render_state.trend_valid = 0;
 }
 
-void WaveformEPaperSSD1683::refresh_screen(bool /*partial*/) {
-  const bool full = this->full_;
-  this->full_ = true;  // one-shot: anything not explicitly marked partial refreshes fully
-  ESP_LOGD(TAG, "Refresh: %s", full ? "Mode 1 (full)" : "Mode 2 (no flash)");
-  epaper_spi::EPaperSSD1683::refresh_screen(!full);
-}
+ void WaveformEPaperSSD1683::refresh_screen(bool /*partial*/) {
+   const bool full = this->full_;
+   this->full_ = true;  // one-shot: anything not explicitly marked partial refreshes fully
+   ESP_LOGD(TAG, "Refresh: %s", full ? "Mode 1 (full)" : "Mode 2 (no flash)");
+   epaper_spi::EPaperSSD1683::refresh_screen(!full);
+ }
+
+ void WaveformEPaperSSD1683::deep_sleep() {
+   // Panel VCC is permanently on. Mode 2 (lose RAM) is the idle state: every refresh rewrites the
+   // full window (full_update_every_ == 1), so retained RAM is never read.
+   ESP_LOGD(TAG, "Deep sleep mode 2");
+   this->cmd_data(0x10, {0x03});
+ }
 
 bool RuntimeEPaper::take_full_refresh_() {
   if (this->force_full_ || render_state.panel_magic != RENDER_MAGIC) {

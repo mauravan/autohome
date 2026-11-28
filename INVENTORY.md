@@ -20,5 +20,5 @@
 | Seeed Studio XIAO-RP2040 | 1 | RP2040 dual Cortex-M0+, 133 MHz, 264 KB SRAM, USB-C, compact 21×17.8 mm | USB, I2C, SPI, UART, PWM, GPIO | Microcontroller node for sensor/actuator projects; programmable via CircuitPython/Arduino/MicroPython | Can offload real-time tasks from Pi nodes; low-power sleep modes |
 | Sensirion SCD41 CO₂ sensor | 3 | I2C, 0–40000 ppm CO₂, ±(40 ppm + 5% reading), ±0.8°C, ±3% RH | I2C (0x62), 3.3 V | Per-floor ESP32 battery nodes | One per floor (ESP32-C6); requires SCD4x library |
 | ESP32 WROOM 32 DevKit | 1–2 | ESP32 dual-core, Wi-Fi/BT, USB | GPIO, I2C, SPI, UART | Dev bench for `firmware/co2-node/` | `esp32dev` board; USB-powered, no VCC gating |
-| ESP32-C6 mini | 3+ | RISC-V, Wi-Fi 6/BLE 5, deep-sleep ~7 µA | GPIO, I2C, SPI, UART | Production CO₂ node (1 per floor + spares) | Battery port (Li-ion + LDO + MOSFET gating) is a documented final step |
+| ESP32-C6 mini | 3+ | RISC-V, Wi-Fi 6/BLE 5, deep-sleep ~7 µA | GPIO, I2C, SPI, UART | Production CO₂ node (1 per floor + spares) | Battery port (Li-ion + LDO) on always-on 3.3 V plus SCD41/e-paper sleep states is a documented final step |
 | WeAct 1.54" 200×200 B/W e-paper | 3+ | SSD1681, 200×200, black/white | SPI | Per-floor CO₂/T/RH display | `waveshare_epaper` model `1.54in` |

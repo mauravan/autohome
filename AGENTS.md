@@ -16,7 +16,7 @@ Current target: **ESP32-C3** (`esp32-c3-devkitm-1`, ESP-IDF framework, 80 MHz). 
 Boot/on_boot scripts -> measure SCD41 -> filter offsets -> publish -> render e-paper -> deep sleep
 ```
 
-1. **Boot**: `on_boot` priorities load stored offsets/intervals, turn on the peripheral rail, and set deep-sleep duration.
+1. **Boot**: `on_boot` priorities load stored offsets/intervals and set the deep-sleep duration (peripherals are permanently powered; GPIO20 gates only the VBAT sense divider).
 2. **Measure**: `scd4x` runs in `measurement_mode: single_shot`, triggered by a wake script; read waits 5500 ms for data-ready.
 3. **Battery**: ADC sampled 3× at quiet load, averaged with `sliding_window_moving_average` (window 3).
 4. **Publish hook**: the humidity sensor's `on_value` sets `reading_done` and logs readings.

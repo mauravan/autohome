@@ -47,7 +47,7 @@ are board-specific and not identified here.
 |---|---|---|---|
 | SCD41 sensor | SDA | GPIO1 | I²C. Breakouts commonly have 10 kΩ pull-ups to VDD; ESPHome internal pulls are disabled so the unpowered sensor is not back-fed. |
 | SCD41 sensor | SCL | GPIO21 | I²C. GPIO21 is UART0 TX; ROM boot text may toggle it during reset. Logger uses native USB (GPIO18/19), not UART0. |
-| SCD41 sensor | VDD | Switched 3V3 rail | High-side P-MOSFET rail; allow 1 s to settle before I²C access. |
+| SCD41 sensor | VDD | 3V3 (always on) | Board 3V3 rail; no switch. |
 | SCD41 sensor | GND | ESP32-C3 GND | Common ground. |
 | E-paper display | DIN (MOSI) | GPIO6 | SPI data to display; no MISO connection. |
 | E-paper display | CLK (SCK) | GPIO4 | SPI clock. |
@@ -55,15 +55,13 @@ are board-specific and not identified here.
 | E-paper display | DC | GPIO5 | Do not drive while display power is off. |
 | E-paper display | RST | GPIO0 | Do not drive while display power is off. |
 | E-paper display | BUSY | GPIO10 | BUSY is high during update; display update blocks until it falls. |
-| E-paper display | VCC | Switched 3V3 rail | Same high-side rail as SCD41. Bring the rail up before display initialization; driving SPI/control pins while unpowered can back-power the panel. |
+| E-paper display | VCC | 3V3 (always on) | Board 3V3 rail; panel enters deep-sleep mode 2 after each refresh. |
 | E-paper display | GND | ESP32-C3 GND | Common ground. |
 | Battery-management board | ADC output (VBAT/2) | GPIO3 (ADC1_CH3) | Firmware multiplies the reading by 2 to report cell voltage. Keep this divider off GPIO2: GPIO2 is a boot-strapping pin. |
 | Battery-management board | GND | ESP32-C3 GND | Common ADC reference. |
-| Peripheral-power P-MOSFET | Gate | GPIO20 | Active high: high turns on the switched 3V3 rail for SCD41 + display. GPIO20 floats during deep sleep; add an external gate pull-down. |
+| VBAT sense gate | Gate | GPIO20 | Enables the VBAT divider; firmware drives high while awake, external pull-down holds it off in deep sleep. |
 
 GPIO2 / GPIO8 / GPIO9 remain unused (boot strapping, onboard LED, BOOT button).
-
-If the display cannot reliably share the switched rail, gate only the SCD41; e-paper idle draw is already ~0.
 
 ### If it works 1–2 wakes then sticks on BOOTING
 
@@ -72,8 +70,8 @@ EPD refresh + SCD41 load; the next reset fires with a half-charged SCD41 / unsea
 `scd41_sensor` warns (`Data not ready` / NACK), the panel never renders page_normal, and
 `deep_sleep.enter` is only reached via the failsafe. Check in this order:
 
-1. Scope/meter the switched 3V3 at reset: must be stable 3.3 V **before** any I2C or EPD render.
-2. Bypass the MOSFET (EPD VCC + SCD41 VDD straight to 3V3). If cycling recovers, the FET or its gate drive is the fault — not SCL21.
+1. Scope/meter the 3V3 rail at reset: must be stable 3.3 V **before** any I2C or EPD render.
+2. Check the permanent 3V3 rail is stable at the SCD41 and EPD before I2C/SPI activity. If cycling recovers after reseating power, the rail or its wiring is the fault — not SCL21.
 3. In the DEBUG logs (`hardware_uart: USB_SERIAL_JTAG`, USB-C serial): `wakeup_cause`, `scd4x` `Failed to stop measurements` / `Data not ready` (sensor not up), `Timeout while displaying image!` (EPD BUSY stuck).
 4. Revert to `logger: level: NONE` + `sleep_duration: 5min` once stable — DEBUG logging over USB costs wake time.
 
@@ -127,10 +125,10 @@ Same `co2-node-core.yaml` logic. When the C6 board is in hand, three changes:
    `cs_pin/dc_pin/reset_pin/busy_pin` → the C6 board's exposed GPIOs. Logical wiring is
    unchanged; physical numbers differ per board.
 3. **Battery power path**: single Li-ion/LiPo cell (3.7 V) → low-quiescent-current
-   3.3 V LDO → ESP32-C6. A P-channel MOSFET (GPIO-gated) cuts VCC to **both** SCD41 and
-   e-paper during deep sleep so peripheral current is ~0 (also removes the e-paper
-   DC-bias-while-floating risk). ESP32-C6 deep-sleep is ~7 µA (chip); the board LDO
-   quiescent current dominates — pick an LDO with µA-scale IQ.
+    3.3 V LDO → ESP32-C6. SCD41 VDD and e-paper VCC sit on the always-on 3.3 V rail;
+    sleep current comes from SCD41 `power_down` (0x36e0) and e-paper deep-sleep mode 2
+    (`0x10 0x03`), not a load switch (the VBAT sense divider keeps its own GPIO20 gate). ESP32-C6 deep-sleep is ~7 µA (chip); the board LDO
+    quiescent current dominates — pick an LDO with µA-scale IQ.
 
 ### Power optimizations already in `co2-node-base.yaml` / `co2-node-setup.yaml`
 
@@ -138,11 +136,12 @@ Same `co2-node-core.yaml` logic. When the C6 board is in hand, three changes:
 - `wifi.power_save_mode: LIGHT` — modem dozes between beacons during the awake phase; an earlier AP failed the 4-way handshake with LIGHT, revert to `none` in `co2-node-setup.yaml` if association becomes flaky.
 - `wifi.output_power: 8.5dB` — cuts TX peak current; raise toward 20 dB if range is marginal.
 - `i2c.scan: false` — no boot-time bus probe.
-- Single gated e-paper refresh per wake (was two renders + a 1 s delay; `component.update`/`update()` blocks on BUSY, so one render is safe).
+- Single e-paper refresh per wake (was two renders + a 1 s delay; `component.update`/`update()` blocks on BUSY, so one render is safe).
 - The 4.2" normal page shows the Zurich-local render time (`UPDATED DD.MM. HH:MM`) from SNTP. Its minute is included in the render signature, so the panel refreshes once per wake even when sensor values are unchanged; the 1.54" layout and skip-unchanged behavior are unchanged.
 - No-flash e-paper waveform: normal refreshes use the controller's display Mode 2 (`0x22=0xFC`, direct pixel update, no inversion), with a full Mode 1 cleanup (`0x22=0xF7`) on cold boot, on panel switch, and every Nth partial refresh (`# · Full refresh every` on the config page, default 24 = `DEFAULT_PARTIAL_REFRESHES_BEFORE_FULL`).
 - `cpu_frequency: 80MHZ` — minimum for the C3.
 - `deep_sleep` after publish; SCD41 `power_down` (0x36e0) → ~0.8 µA between wakes.
+- E-paper VCC is permanently on; every refresh ends with SSD1681/SSD1683 deep-sleep mode 2 (`0x10 0x03`), so the panel idles at controller sleep current.
 
 ### Power budget (for battery sizing)
 
@@ -163,7 +162,7 @@ Estimates, not measured. Per 5-min wake after the optimizations above:
 
 1. **Cadence first.** CO₂/T/RH in a house changes slowly; 15–30 min is fine for a dashboard and multiplies battery life. Tune `deep_sleep.sleep_duration`.
 2. **Board selection.** A bare ESP32-C3/C6 module + µA-quiescent LDO (TPS7A02, MCP1700) beats a dev board, whose onboard LED and LDO dominate sleep current. Avoid USB-serial + always-on LED dev boards for the battery build.
-3. **Gate peripheral VCC.** P-MOSFET on SCD41 + e-paper 3V3 (see step 3 above) kills both during sleep; also removes the e-paper DC-bias-while-floating risk.
+3. **Use the device sleep commands.** SCD41 `power_down` (0x36e0) plus e-paper deep-sleep mode 2 (`0x10 0x03`) is the sleep path; do not add a load switch.
 4. **Battery monitoring.** Add an ADC + high-impedance divider (GPIO-gated so it doesn't leak during sleep) and publish voltage so HA can alert before the cell dies.
 5. **ASC note.** `automatic_self_calibration: true` *does* run in single-shot mode, but it assumes a ~5 min measurement interval (SCD41 datasheet §3.10.5) and weekly ~400 ppm fresh-air exposure. Extending `sleep_duration` slows ASC proportionally; for long cadences consider periodic FRC against a reference instead.
 
@@ -210,11 +209,9 @@ Settings semantics:
 Battery note: press `Finish setup` to stop the 30-minute setup window.
 
 Security: setup AP is WPA2 with the published password; the config page on port 80 has no
-authentication; treat it as LAN-local. The page also lists the internal
-`Peripheral Power` switch behind **Show advanced settings** → **Device** (every entity is
-shown); leave it on. **Show advanced settings** → **Device** → '4.2 inch panel' selects
-the panel (off = 1.54", on = 4.2"); the choice is stored in NVS. Auto-detection is not possible:
-the panel interface is write-only SPI and SSD1681/SSD1683 expose no ID register.
+ authentication; treat it as LAN-local. **Show advanced settings** → **Device** → '4.2 inch panel' selects
+ the panel (off = 1.54", on = 4.2"); the choice is stored in NVS. Auto-detection is not possible:
+ the panel interface is write-only SPI and SSD1681/SSD1683 expose no ID register.
 
 
 - Broker host `homeassistant.local` resolves via mDNS from the ESP. On `MQTT

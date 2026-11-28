@@ -16,6 +16,7 @@ class WaveformEPaperSSD1683 : public epaper_spi::EPaperSSD1683 {
 
  protected:
   void refresh_screen(bool partial) override;
+  void deep_sleep() override;
   bool full_{true};
 };
 

@@ -21,30 +21,18 @@ esphome:
             float n = id(full_refresh_interval).state;
             if (!isnan(n) && n >= 1.0f && n <= 200.0f)
               id(epaper_display)->set_partial_refreshes_before_full((uint16_t) n);
-    - priority: 750      # after the power switch is set up (HARDWARE 800), before every I2C client (DATA 600)
+    - priority: 750      # before every I2C client (DATA 600)
       then:
         - lambda: |-
-            // On a timer wake the rail was already off for the whole sleep (GPIO20 floats low,
-            // external gate pull-down): only a cold boot starts with it driven high by the
-            // switch's ALWAYS_ON restore and needs a discharge before re-applying power.
-            if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED) {
-              id(peripheral_power).turn_off();
-              delay(300);
-            }
-            id(peripheral_power).turn_on();
-            id(rail_on_ms) = millis();
+            // Peripherals are permanently powered (display VCC and SCD41 VDD on 3V3); GPIO20
+            // gates only the VBAT sense divider. boot_ms anchors the SCD41 power-on window.
+            id(boot_ms) = millis();
+            id(vbat_gate).turn_on();   // settled long before sampling: the SCD41 measurement runs first
             // BLE low-power path: stop scd4x's own timeout-based identify chain; base
             // drives it synchronously at priority 100 so the CPU can sleep between steps.
             if (id(allow_light_sleep) && !id(setup_mode)) {
               id(scd41_sensor)->set_skip_setup_identify(true);
             }
-            // The settle only matters before the first I2C/SPI traffic. On the light-sleep
-            // path a timer wake has none before the priority-100 sync-init, which enforces
-            // the POR window from rail_on_ms itself; cold boots keep it because the
-            // boot-page render runs before the POR sleep.
-            if (!(id(allow_light_sleep) && !id(setup_mode)) ||
-                esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED)
-              delay(300);
     - priority: 100
       then:
         - if:
@@ -80,8 +68,8 @@ esphome:
                     if (esp_light_sleep_start() != ESP_OK)
                       delay(ms);
                   };
-                  // POR idle window: 1000 ms from rail-on (priority 750), partly elapsed already.
-                  uint32_t elapsed = millis() - id(rail_on_ms);
+                  // POR idle window: 1000 ms from boot (priority 750), partly elapsed already.
+                  uint32_t elapsed = millis() - id(boot_ms);
                   if (elapsed < 1050)
                     light_sleep_ms(1050 - elapsed);
                   for (int attempt = 0; attempt < 4 && !id(scd41_sensor)->initialized_; attempt++) {
@@ -158,7 +146,7 @@ i2c:
   sda: GPIO1
   scl: GPIO21   # was GPIO3; freed GPIO3 (ADC1_CH3) for the battery sense line
   scan: false   # no boot-time bus probe: saves a few transactions + delay
-  sda_pullup_enabled: false   # breakout 10k pulls to SCD41 VDD rail; internal pulls would back-power the sensor while the rail is off
+  sda_pullup_enabled: false   # breakout 10k pulls to SCD41 VDD; internal pulls unneeded (rail is permanently powered)
   scl_pullup_enabled: false
 
 spi:
@@ -258,7 +246,7 @@ globals:
     type: bool
     restore_value: false
     initial_value: 'false'   # set true by the BLE transport package (WiFi builds: never)
-  - id: rail_on_ms
+  - id: boot_ms
     type: uint32_t
     restore_value: false
     initial_value: '0'
@@ -341,7 +329,7 @@ sensor:
           - lambda: |-
               ESP_LOGI("publish", "readings co2=%.0f ppm temp=%.2f C hum=%.2f %%", id(co2_value).state, id(temperature_value).state, x);
           - lambda: |-
-              // SCD41 -> power_down (0x36e0); the next wake power-cycles the rail (on_boot priority 750).
+              // SCD41 -> power_down (0x36e0); the next wake re-runs SCD41 identification (on_boot priority 100).
               id(scd41_sensor)->write_command((uint16_t) 0x36e0);
           - script.execute: finish_wake
   - platform: adc
@@ -683,6 +671,7 @@ script:
                     id(battery_voltage)->update();
                   delay(100);
                 }
+            - switch.turn_off: vbat_gate   # sampling done: renders and publishes use the stored state
             - script.execute: transport_publish
             - if:
                 condition:
@@ -718,7 +707,6 @@ script:
                 condition:
                   lambda: 'return id(allow_sleep);'
                 then:
-                  - switch.turn_off: peripheral_power
                   - deep_sleep.enter: deep_sleep_id
                 else:
                   - lambda: |-
@@ -758,11 +746,11 @@ button:
 
 switch:
   - platform: gpio
-    id: peripheral_power
-    name: "Peripheral Power"
+    id: vbat_gate
+    name: "VBAT Sense"
     pin: GPIO20
-    restore_mode: ALWAYS_ON   # HIGH at setup (HARDWARE 800) -> SCD41 + EPD rail up before display init (PROCESSOR 400)
-    internal: true            # firmware-managed power gate, not an HA entity
+    restore_mode: ALWAYS_ON   # on from setup; external pull-down holds the gate off in deep sleep
+    internal: true            # firmware-managed sense gate, not an HA entity
     disabled_by_default: true
   - platform: template
     id: panel_42
