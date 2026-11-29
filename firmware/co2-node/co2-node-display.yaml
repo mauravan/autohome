@@ -17,6 +17,10 @@ esphome:
             // co2-node-ble.yaml), and there is nothing to wait for before sleeping.
             id(allow_light_sleep) = ${light_sleep_enabled} && !id(cold_boot);
             id(transport_ready) = true;
+script:
+  - id: !extend transport_quiesce
+    then:
+      - lambda: 'id(transport_quiesced) = true;'
 
 text:
   - id: !extend room_label

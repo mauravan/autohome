@@ -8,10 +8,8 @@ substitutions:
 # on every wake. The BTHome encoder trims over-long names to fit the 31-byte
 # payload, so a 16-char room label is safe (≈9 chars remain visible).
 
-# WiFi exists only for setup and the cold-boot config window (co2-node-setup.yaml);
-# timer wakes never enable it — the rail stays cold and BLE carries the data.
-wifi:
-  enable_on_boot: false
+# WiFi is owned by co2-node-setup.yaml (enable_on_boot: false); timer wakes never
+# enable it — the rail stays cold and BLE carries the data.
 captive_portal:
   # BLE nodes have no MQTT and are provisioned over the setup AP: keep the
   # readings + setup view on that page instead of the WiFi-join-only page.
@@ -39,7 +37,26 @@ bthome_adv:
   battery: battery_percent
   duration: 700ms
   interval: 100ms
-  tx_power: 0dBm
+
+number:
+  - platform: template
+    id: ble_tx_power
+    name: "dBm · BLE transmit power"
+    internal: true
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    min_value: -12
+    max_value: 9
+    step: 3
+    initial_value: 0
+    unit_of_measurement: " "   # blank, not empty: the config page prints "undefined" when uom is absent; unit moved into name
+    mode: box
+    set_action:
+      then:
+        - lambda: 'id(ble_tx_power).publish_state(x);'
+        - lambda: 'id(bthome)->set_tx_power_dbm(x);'
 
 esphome:
   on_boot:
@@ -53,9 +70,16 @@ esphome:
 script:
   - id: !extend transport_publish
     then:
+      - lambda: 'id(bthome)->set_tx_power_dbm(id(ble_tx_power).state);'
       - lambda: 'id(bthome)->set_name(id(room_label).state);'
       - ble.enable:
       - lambda: 'id(bthome).publish();'
+  - id: !extend transport_quiesce
+    then:
+      - lambda: 'id(transport_quiesced) = true;'
+  - id: !extend reset_extra
+    then:
+      - lambda: 'id(ble_tx_power).make_call().set_value(0).perform();'
 
 interval:
   - interval: 100ms
