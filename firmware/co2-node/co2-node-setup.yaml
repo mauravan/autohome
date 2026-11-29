@@ -1,7 +1,8 @@
-# Shared setup/config package, included by EVERY build (WiFi builds via
-# co2-node-core.yaml, BLE builds directly). Owns the WiFi component, the setup
-# AP + captive portal, the QR code, the `provisioned` flag, the finish/reset
-# buttons and the cold-boot config window globals.
+# Shared setup/config package, included by every networked build (WiFi builds
+# via co2-node-core.yaml, BLE builds directly; not the display-only build).
+# Owns the WiFi component, the setup AP + captive portal, the QR code, the
+# `provisioned` flag and the finish/reset buttons. Wake/config-window state
+# (cold_boot, boot_ready_ms) lives in co2-node-base.yaml.
 
 substitutions:
   ap_ssid: "co2-setup"
@@ -42,14 +43,6 @@ globals:
     type: uint32_t
     restore_value: false
     initial_value: '0'
-  - id: cold_boot
-    type: bool
-    restore_value: false
-    initial_value: 'false'
-  - id: boot_ready_ms
-    type: uint32_t
-    restore_value: false
-    initial_value: '0'
   - id: skip_boot_window
     type: bool
     restore_value: true
@@ -60,7 +53,6 @@ esphome:
     - priority: 795   # after globals restore (800); before ble.yaml's 790 allow_light_sleep
       then:
         - lambda: |-
-            id(cold_boot) = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED;
             if (!id(provisioned))
               id(setup_mode) = true;
     - priority: 240
@@ -163,4 +155,106 @@ interval:
       - lambda: |-
           if (id(setup_mode)) {
             id(allow_sleep) = id(setup_deadline) != 0 && millis() > id(setup_deadline);
+          }
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            and:
+              - display.is_displaying_page: page_boot
+              - lambda: 'return id(cold_boot) || id(setup_mode);'
+          then:
+            - display.page.show: page_setup
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            display.is_displaying_page: page_setup
+          then:
+            - lambda: |-
+                uint32_t sig = 0x424F4F54u;   // 'BOOT'
+                auto mix = [&sig](uint32_t v) { sig = (sig ^ v) * 16777619u; };
+                const bool sta = id(wifi_component).is_connected();
+                mix((uint32_t) sta);
+                mix((uint32_t) id(wifi_component).is_ap_active());
+                if (sta) {
+                  auto ips = id(wifi_component).wifi_sta_ip_addresses();
+                  if (!ips.empty()) { char b[40]; ips[0].str_to(b); for (const char *p = b; *p; p++) mix((uint8_t) *p); }
+                }
+                if (id(epaper_display)->needs_render(sig)) {
+                  ESP_LOGD("screen", "setup render sig=%08x", (unsigned) sig);
+                  id(epaper_display).update();
+                  id(epaper_display)->commit_render(sig, false);
+                }
+display:
+  - id: !extend epaper_display
+    pages:
+      - id: page_setup
+        lambda: |-
+          const bool sta = id(wifi_component).is_connected();
+          char ip_buf[40]; ip_buf[0] = 0;
+          if (sta) {
+            auto ips = id(wifi_component).wifi_sta_ip_addresses();
+            if (!ips.empty()) ips[0].str_to(ip_buf);
+          }
+          if (it.get_native_width() > 200) {
+            const int w = it.get_width();
+            const int h = it.get_height();
+            if (sta && ip_buf[0] != 0) {
+              // connected: QR opens the config page at this address, URL + instruction below
+              id(url_qr_code).set_value(std::string("http://") + ip_buf);   // regenerates on next get_size()/draw
+              const int qr_mods = id(url_qr_code).get_size();
+              const int reserve = 70;                          // URL line (24 px) + instruction line (16 px)
+              const int side = (h - reserve < w) ? h - reserve : w;
+              const int qr_scale = side / qr_mods;
+              const int qr_px = qr_mods * qr_scale;
+              it.qr_code((w - qr_px) / 2, (h - reserve - qr_px) / 2, id(url_qr_code), COLOR_ON, qr_scale);
+              char url_buf[48];
+              snprintf(url_buf, sizeof(url_buf), "http://%s", ip_buf);
+              it.print(w / 2, h - 62, id(font_label_lg), TextAlign::TOP_CENTER, url_buf);
+              it.print(w / 2, h - 8, id(font_label), TextAlign::BOTTOM_CENTER, "open in your browser for configuration");
+            } else if (id(wifi_component).is_ap_active()) {
+              // no station: QR to join the setup AP, AP IP below
+              const int qr_mods = id(ap_qr_code).get_size();   // generates once, then cached
+              const int reserve = 44;                          // bottom strip for the AP IP
+              const int side = (h - reserve < w) ? h - reserve : w;
+              const int qr_scale = side / qr_mods;
+              const int qr_px = qr_mods * qr_scale;
+              it.qr_code((w - qr_px) / 2, (h - reserve - qr_px) / 2, id(ap_qr_code), COLOR_ON, qr_scale);
+              char ap_buf[40];
+              id(wifi_component).wifi_soft_ap_ip().str_to(ap_buf);
+              it.print(w / 2, h - 8, id(font_label_lg), TextAlign::BOTTOM_CENTER, ap_buf);
+            } else {
+              // connecting, nothing to show yet
+              it.print(w / 2, h / 2, id(font_cog_lg), TextAlign::CENTER, "\ue8b8");
+            }
+          } else {
+            const int w = it.get_width();
+            const int h = it.get_height();
+            if (sta && ip_buf[0] != 0) {
+              id(url_qr_code).set_value(std::string("http://") + ip_buf);
+              const int qr_mods = id(url_qr_code).get_size();
+              const int reserve = 70;                          // three 16 px text lines
+              const int side = (h - reserve < w) ? h - reserve : w;
+              const int qr_scale = side / qr_mods;
+              const int qr_px = qr_mods * qr_scale;
+              it.qr_code((w - qr_px) / 2, (h - reserve - qr_px) / 2, id(url_qr_code), COLOR_ON, qr_scale);
+              char url_buf[48];
+              snprintf(url_buf, sizeof(url_buf), "http://%s", ip_buf);
+              it.print(w / 2, h - 64, id(font_label), TextAlign::TOP_CENTER, url_buf);
+              it.print(w / 2, h - 44, id(font_label), TextAlign::TOP_CENTER, "open in your browser");
+              it.print(w / 2, h - 2, id(font_label), TextAlign::BOTTOM_CENTER, "for configuration");
+            } else if (id(wifi_component).is_ap_active()) {
+              const int qr_mods = id(ap_qr_code).get_size();
+              const int reserve = 24;
+              const int side = (h - reserve < w) ? h - reserve : w;
+              const int qr_scale = side / qr_mods;
+              const int qr_px = qr_mods * qr_scale;
+              it.qr_code((w - qr_px) / 2, (h - reserve - qr_px) / 2, id(ap_qr_code), COLOR_ON, qr_scale);
+              char ap_buf[40];
+              id(wifi_component).wifi_soft_ap_ip().str_to(ap_buf);
+              it.print(w / 2, h - 4, id(font_label), TextAlign::BOTTOM_CENTER, ap_buf);
+            } else {
+              it.print(w / 2, h / 2, id(font_cog_lg), TextAlign::CENTER, "\ue8b8");
+            }
           }

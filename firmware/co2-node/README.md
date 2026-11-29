@@ -140,7 +140,7 @@ Same `co2-node-core.yaml` logic. When the C6 board is in hand, three changes:
 - The 4.2" normal page shows the Zurich-local render time (`UPDATED DD.MM. HH:MM`) from SNTP. Its minute is included in the render signature, so the panel refreshes once per wake even when sensor values are unchanged; the 1.54" layout and skip-unchanged behavior are unchanged.
 - No-flash e-paper waveform: normal refreshes use the controller's display Mode 2 (`0x22=0xFC`, direct pixel update, no inversion), with a full Mode 1 cleanup (`0x22=0xF7`) on cold boot, on panel switch, and every Nth partial refresh (`# · Full refresh every` on the config page, default 24 = `DEFAULT_PARTIAL_REFRESHES_BEFORE_FULL`).
 - `cpu_frequency: 80MHZ` — minimum for the C3.
-- `deep_sleep` after publish; SCD41 `power_down` (0x36e0) → ~0.8 µA between wakes.
+- `deep_sleep` after publish; SCD41 `power_down` (0x36e0) → ~1 µA between wakes (not specified by Sensirion; power-cycled single-shot mode is their equivalent).
 - E-paper VCC is permanently on; every refresh ends with SSD1681/SSD1683 deep-sleep mode 2 (`0x10 0x03`), so the panel idles at controller sleep current.
 
 ### Power budget (for battery sizing)
@@ -153,7 +153,22 @@ Estimates, not measured. Per 5-min wake after the optimizations above:
 | 1× SCD41 single-shot | ~6 s | radio idles in modem sleep |
 | MQTT connect + publish | ~1 s | short TX burst |
 | 1× e-paper refresh | ~1 s | single render, Mode 2 (measured 0.77 s vs 2.9 s for a Mode 1 cleanup) |
-| Deep sleep | ~4.5 min | board LDO quiescent current dominates |
+| Deep sleep | ~4.5 min | see dev-stack terms below (~43 µA before divider/battery board) |
+
+Deep-sleep terms, dev stack (SuperMini + WeAct 1.54″ module + SCD41 + battery board):
+
+| Term | Typical | Source |
+|---|---|---|
+| SuperMini `ME6211C33` LDO (always on, 5V pin feed) | 30 µA (60 µA max) | ME6211 datasheet: `ISS = 30/60 µA` |
+| WeAct module `ME6216A33` LDO | 6 µA | ME6216 datasheet: `ISS = 6/8 µA` |
+| ESP32-C3 deep sleep | 5 µA | C3 datasheet |
+| SSD1681 deep-sleep mode 2 | 0.7 µA | SSD1681 datasheet |
+| SCD41 `power_down` | ~1 µA | Sensirion low-power app note (power-cycled mode ≈ cut VDD) |
+| Divider + battery board | **measure** | 1 M/1 M = 2.1 µA; 100 k/100 k = 20 µA; TP4056/DW01 ≈ 3–10 µA |
+
+The dev SuperMini's ME6211 alone is 30 µA typ, so ≤20 µA requires the external 2 µA LDO (or the rev A board); firmware cannot remove an LDO's quiescent current.
+
+Measurement recipe: 1 kΩ 0.1 % shunt in the battery lead, DMM on mV (1 mV = 1 µA); measure after 2 minutes asleep, panel attached and image retained.
 
 - WiFi association + the awake window now dominate active energy; cadence (`sleep_duration`) remains the biggest lever.
 - Expect roughly 1–3 months on a 2500 mAh cell at 5-min cadence. `sleep_duration` 5→15 min ≈ 3× life, 5→30 min ≈ 6×.
@@ -161,7 +176,7 @@ Estimates, not measured. Per 5-min wake after the optimizations above:
 ### Battery build recommendations
 
 1. **Cadence first.** CO₂/T/RH in a house changes slowly; 15–30 min is fine for a dashboard and multiplies battery life. Tune `deep_sleep.sleep_duration`.
-2. **Board selection.** A bare ESP32-C3/C6 module + µA-quiescent LDO (TPS7A02, MCP1700) beats a dev board, whose onboard LED and LDO dominate sleep current. Avoid USB-serial + always-on LED dev boards for the battery build.
+2. **Board selection.** A bare ESP32-C3/C6 module + µA-quiescent LDO (rev A uses TPS7A2633, 2 µA; MCP1700 also works) beats a dev board, whose onboard LED and LDO dominate sleep current — the dev SuperMini's ME6211 alone burns 30 µA typ. Avoid USB-serial + always-on LED dev boards for the battery build; use the rev A board where available.
 3. **Use the device sleep commands.** SCD41 `power_down` (0x36e0) plus e-paper deep-sleep mode 2 (`0x10 0x03`) is the sleep path; do not add a load switch.
 4. **Battery monitoring.** Add an ADC + high-impedance divider (GPIO-gated so it doesn't leak during sleep) and publish voltage so HA can alert before the cell dies.
 5. **ASC note.** `automatic_self_calibration: true` *does* run in single-shot mode, but it assumes a ~5 min measurement interval (SCD41 datasheet §3.10.5) and weekly ~400 ppm fresh-air exposure. Extending `sleep_duration` slows ASC proportionally; for long cadences consider periodic FRC against a reference instead.

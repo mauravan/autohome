@@ -1,0 +1,23 @@
+# Display-only transport: no WiFi, no BLE, no MQTT, no network stack, no OTA.
+# The node measures, renders the e-paper and deep-sleeps. There is no config
+# page: the room label is compile-time (override per flash with
+# `-s room_label_default="Kitchen"`); other entity values restore from NVS when
+# the unit was provisioned by an earlier build, otherwise entity defaults apply.
+substitutions:
+  light_sleep_enabled: "true"   # per-build bench override: -s light_sleep_enabled=false
+  config_window: "false"        # nothing to provision over the air
+  room_label_default: ""
+
+esphome:
+  on_boot:
+    - priority: 790   # after base's cold_boot (795); before base's 750/100 readers
+      then:
+        - lambda: |-
+            // No radio exists on this build: light sleep is safe on timer wakes (mirror
+            // co2-node-ble.yaml), and there is nothing to wait for before sleeping.
+            id(allow_light_sleep) = ${light_sleep_enabled} && !id(cold_boot);
+            id(transport_ready) = true;
+
+text:
+  - id: !extend room_label
+    initial_value: "${room_label_default}"

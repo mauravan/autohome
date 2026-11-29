@@ -1,6 +1,7 @@
 substitutions:
   log_level: "NONE"
   ota_password: !secret ota_password
+  config_window: "true"   # cold-boot config/provisioning hold; display-only builds set false
 
 external_components:
   - source:
@@ -9,7 +10,12 @@ external_components:
     components: [runtime_epaper, scd4x, captive_portal]
 
 esphome:
+  on_shutdown:
+    - switch.turn_off: vbat_gate   # deep_sleep run_duration failsafe bypasses finish_wake; gate must not stay on
   on_boot:
+    - priority: 795      # after globals restore (800); before ble/display 790 and base 750
+      then:
+        - lambda: 'id(cold_boot) = esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_UNDEFINED;'
     - priority: 650
       then:
         - lambda: |-
@@ -28,7 +34,7 @@ esphome:
             // gates only the VBAT sense divider. boot_ms anchors the SCD41 power-on window.
             id(boot_ms) = millis();
             id(vbat_gate).turn_on();   // settled long before sampling: the SCD41 measurement runs first
-            // BLE low-power path: stop scd4x's own timeout-based identify chain; base
+            // BLE/display low-power path: stop scd4x's own timeout-based identify chain; base
             // drives it synchronously at priority 100 so the CPU can sleep between steps.
             if (id(allow_light_sleep) && !id(setup_mode)) {
               id(scd41_sensor)->set_skip_setup_identify(true);
@@ -55,7 +61,7 @@ esphome:
               lambda: 'return id(allow_light_sleep) && !id(setup_mode);'
             then:
               - lambda: |-
-                  // BLE low-power path: drive SCD41 identify/config synchronously so the CPU
+                  // BLE/display low-power path: drive SCD41 identify/config synchronously so the CPU
                   // can light-sleep through the datasheet waits. Mirrors identify_()/configure_():
                   // POR idle window -> stop_periodic_measurement -> 500 ms -> configure.
                   auto light_sleep_ms = [](uint32_t ms) {
@@ -98,7 +104,7 @@ esphome:
                   then:
                     - component.update: scd41_sensor
                     - lambda: |-
-                        // BLE low-power path: the single shot runs autonomously on the SCD41; light-sleep
+                        // BLE/display low-power path: the single shot runs autonomously on the SCD41; light-sleep
                         // the CPU through its 5000 ms window (datasheet max). 5600 ms covers the RTC slow
                         // clock's worst-case skew. esp_timer advances across light sleep, so scd4x's
                         // +5500 ms read timeout fires as soon as the loop resumes after the sleep.
@@ -131,6 +137,8 @@ esp32:
   variant: esp32c3
   framework:
     type: esp-idf
+    sdkconfig_options:
+      CONFIG_ESP_SLEEP_POWER_DOWN_FLASH: "y"
   cpu_frequency: 80MHZ
 
 logger:
@@ -245,8 +253,16 @@ globals:
   - id: allow_light_sleep
     type: bool
     restore_value: false
-    initial_value: 'false'   # set true by the BLE transport package (WiFi builds: never)
+    initial_value: 'false'   # set true by the BLE/display transport package (WiFi builds: never)
   - id: boot_ms
+    type: uint32_t
+    restore_value: false
+    initial_value: '0'
+  - id: cold_boot
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: boot_ready_ms
     type: uint32_t
     restore_value: false
     initial_value: '0'
@@ -775,73 +791,10 @@ display:
     pages:
       - id: page_boot
         lambda: |-
-          const bool sta = id(wifi_component).is_connected();
-          char ip_buf[40]; ip_buf[0] = 0;
-          if (sta) {
-            auto ips = id(wifi_component).wifi_sta_ip_addresses();
-            if (!ips.empty()) ips[0].str_to(ip_buf);
-          }
-          if (it.get_native_width() > 200) {
-            const int w = it.get_width();
-            const int h = it.get_height();
-            if (sta && ip_buf[0] != 0) {
-              // connected: QR opens the config page at this address, URL + instruction below
-              id(url_qr_code).set_value(std::string("http://") + ip_buf);   // regenerates on next get_size()/draw
-              const int qr_mods = id(url_qr_code).get_size();
-              const int reserve = 70;                          // URL line (24 px) + instruction line (16 px)
-              const int side = (h - reserve < w) ? h - reserve : w;
-              const int qr_scale = side / qr_mods;
-              const int qr_px = qr_mods * qr_scale;
-              it.qr_code((w - qr_px) / 2, (h - reserve - qr_px) / 2, id(url_qr_code), COLOR_ON, qr_scale);
-              char url_buf[48];
-              snprintf(url_buf, sizeof(url_buf), "http://%s", ip_buf);
-              it.print(w / 2, h - 62, id(font_label_lg), TextAlign::TOP_CENTER, url_buf);
-              it.print(w / 2, h - 8, id(font_label), TextAlign::BOTTOM_CENTER, "open in your browser for configuration");
-            } else if (id(wifi_component).is_ap_active()) {
-              // no station: QR to join the setup AP, AP IP below
-              const int qr_mods = id(ap_qr_code).get_size();   // generates once, then cached
-              const int reserve = 44;                          // bottom strip for the AP IP
-              const int side = (h - reserve < w) ? h - reserve : w;
-              const int qr_scale = side / qr_mods;
-              const int qr_px = qr_mods * qr_scale;
-              it.qr_code((w - qr_px) / 2, (h - reserve - qr_px) / 2, id(ap_qr_code), COLOR_ON, qr_scale);
-              char ap_buf[40];
-              id(wifi_component).wifi_soft_ap_ip().str_to(ap_buf);
-              it.print(w / 2, h - 8, id(font_label_lg), TextAlign::BOTTOM_CENTER, ap_buf);
-            } else {
-              // connecting, nothing to show yet
-              it.print(w / 2, h / 2, id(font_cog_lg), TextAlign::CENTER, "\ue8b8");
-            }
-          } else {
-            const int w = it.get_width();
-            const int h = it.get_height();
-            if (sta && ip_buf[0] != 0) {
-              id(url_qr_code).set_value(std::string("http://") + ip_buf);
-              const int qr_mods = id(url_qr_code).get_size();
-              const int reserve = 70;                          // three 16 px text lines
-              const int side = (h - reserve < w) ? h - reserve : w;
-              const int qr_scale = side / qr_mods;
-              const int qr_px = qr_mods * qr_scale;
-              it.qr_code((w - qr_px) / 2, (h - reserve - qr_px) / 2, id(url_qr_code), COLOR_ON, qr_scale);
-              char url_buf[48];
-              snprintf(url_buf, sizeof(url_buf), "http://%s", ip_buf);
-              it.print(w / 2, h - 64, id(font_label), TextAlign::TOP_CENTER, url_buf);
-              it.print(w / 2, h - 44, id(font_label), TextAlign::TOP_CENTER, "open in your browser");
-              it.print(w / 2, h - 2, id(font_label), TextAlign::BOTTOM_CENTER, "for configuration");
-            } else if (id(wifi_component).is_ap_active()) {
-              const int qr_mods = id(ap_qr_code).get_size();
-              const int reserve = 24;
-              const int side = (h - reserve < w) ? h - reserve : w;
-              const int qr_scale = side / qr_mods;
-              const int qr_px = qr_mods * qr_scale;
-              it.qr_code((w - qr_px) / 2, (h - reserve - qr_px) / 2, id(ap_qr_code), COLOR_ON, qr_scale);
-              char ap_buf[40];
-              id(wifi_component).wifi_soft_ap_ip().str_to(ap_buf);
-              it.print(w / 2, h - 4, id(font_label), TextAlign::BOTTOM_CENTER, ap_buf);
-            } else {
-              it.print(w / 2, h / 2, id(font_cog_lg), TextAlign::CENTER, "\ue8b8");
-            }
-          }
+          const int w = it.get_width();
+          const int h = it.get_height();
+          if (!id(room_label).state.empty())
+            it.print(w / 2, h / 2, id(font_label_lg), TextAlign::CENTER, id(room_label).state.c_str());
       - id: page_normal
         lambda: |-
           ESP_LOGI("screen", "screen co2=%.0f ppm temp=%.2f C hum=%.2f %%", id(co2_value).state, id(temperature_value).state, id(humidity_value).state);
@@ -975,7 +928,7 @@ interval:
           if (id(boot_ready_ms) == 0 &&
               ((id(reading_done) && id(transport_ready)) || millis() > 60000UL))
             id(boot_ready_ms) = millis();   // all-components-ready anchor; 60 s bound = dead transport still counts
-          const bool window_hold = id(cold_boot) &&
+          const bool window_hold = ${config_window} && id(cold_boot) &&
               (id(boot_ready_ms) == 0 || (millis() - id(boot_ready_ms)) < 60000UL);
           id(allow_sleep) = id(transport_ready) && !window_hold && !id(frc_busy);
   - interval: 500ms
@@ -991,14 +944,6 @@ interval:
           then:
             - lambda: |-
                 uint32_t sig = 0x424F4F54u;   // 'BOOT'
-                auto mix = [&sig](uint32_t v) { sig = (sig ^ v) * 16777619u; };
-                const bool sta = id(wifi_component).is_connected();
-                mix((uint32_t) sta);
-                mix((uint32_t) id(wifi_component).is_ap_active());
-                if (sta) {
-                  auto ips = id(wifi_component).wifi_sta_ip_addresses();
-                  if (!ips.empty()) { char b[40]; ips[0].str_to(b); for (const char *p = b; *p; p++) mix((uint8_t) *p); }
-                }
                 if (id(epaper_display)->needs_render(sig)) {
                   ESP_LOGD("screen", "boot render sig=%08x", (unsigned) sig);
                   id(epaper_display).update();

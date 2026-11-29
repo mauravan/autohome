@@ -1,0 +1,14 @@
+# Generic display-only build - identical image for every unit. Measures and
+# renders the e-paper; no WiFi/MQTT, no BLE, no OTA. Flash over USB. The room
+# label is compile-time: `esphome run display.yaml -s room_label_default="Kitchen"`.
+esphome:
+  name: co2-display
+  comment: "Display only"
+
+packages:
+  base: !include co2-node-base.yaml
+  display: !include co2-node-display.yaml
+
+# OTA requires the `network` component (components/esphome/ota/__init__.py
+# DEPENDENCIES = ["network"]), which this build has no provider for.
+ota: !remove
