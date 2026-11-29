@@ -34,12 +34,12 @@ esphome:
             // gates only the VBAT sense divider. boot_ms anchors the SCD41 power-on window.
             id(boot_ms) = millis();
             id(vbat_gate).turn_on();   // settled long before sampling: the SCD41 measurement runs first
-            // BLE/display low-power path: stop scd4x's own timeout-based identify chain; base
-            // drives it synchronously at priority 100 so the CPU can sleep between steps.
+            // Low-power path (BLE/display, and WiFi timer wakes after the radio deferral):
+            // stop scd4x's own timeout-based identify chain; base drives it synchronously
             if (id(allow_light_sleep) && !id(setup_mode)) {
               id(scd41_sensor)->set_skip_setup_identify(true);
             }
-    - priority: 100
+    - priority: 115   # cold boot only: boot page renders before WiFi starts at 110
       then:
         - if:
             condition:
@@ -48,7 +48,12 @@ esphome:
               - display.page.show: page_boot
               - lambda: 'id(epaper_display)->force_render();'
               - delay: 1s                  # panel powered at setup; settle before first render
-            else:
+    - priority: 100
+      then:
+        - if:
+            condition:
+              lambda: 'return esp_sleep_get_wakeup_cause() != ESP_SLEEP_WAKEUP_UNDEFINED;'
+            then:
               - if:
                   condition:
                     lambda: 'return !id(setup_mode);'
@@ -61,7 +66,8 @@ esphome:
               lambda: 'return id(allow_light_sleep) && !id(setup_mode);'
             then:
               - lambda: |-
-                  // BLE/display low-power path: drive SCD41 identify/config synchronously so the CPU
+                  // Low-power path (BLE/display, and WiFi timer wakes after the radio deferral):
+                  // drive SCD41 identify/config synchronously so the CPU
                   // can light-sleep through the datasheet waits. Mirrors identify_()/configure_():
                   // POR idle window -> stop_periodic_measurement -> 500 ms -> configure.
                   auto light_sleep_ms = [](uint32_t ms) {
@@ -104,7 +110,7 @@ esphome:
                   then:
                     - component.update: scd41_sensor
                     - lambda: |-
-                        // BLE/display low-power path: the single shot runs autonomously on the SCD41; light-sleep
+                        // Low-power path: the single shot runs autonomously on the SCD41; light-sleep
                         // the CPU through its 5000 ms window (datasheet max). 5600 ms covers the RTC slow
                         // clock's worst-case skew. esp_timer advances across light sleep, so scd4x's
                         // +5500 ms read timeout fires as soon as the loop resumes after the sleep.
@@ -291,6 +297,10 @@ globals:
     restore_value: false
     initial_value: '0'
   - id: transport_ready
+    type: bool
+    restore_value: false
+    initial_value: 'false'
+  - id: transport_quiesced
     type: bool
     restore_value: false
     initial_value: 'false'
@@ -537,6 +547,13 @@ script:
   - id: transport_publish
     mode: single
     then: []
+  - id: transport_start
+    mode: single
+    then: []
+
+  - id: transport_quiesce
+    mode: single
+    then: []
 
   - id: apply_calibration
     mode: restart
@@ -669,18 +686,24 @@ script:
             lambda: 'return !id(wake_finished);'
           then:
             - lambda: 'id(wake_finished) = true;'
-            - delay: 500ms
+            - if:
+                condition:
+                  lambda: 'return id(cold_boot) || id(setup_mode);'
+                then:
+                  - delay: 500ms   # cold boot / setup: drain the connect/publish burst before the quiet sample
+                else:
+                  - delay: 100ms   # timer wake: SCD41 power-down settle; the radio is still off
             - lambda: |-
                 // Sample the cell at the wake's quietest moment: the SCD41 is already
-                // powered down (0x36e0 in the humidity on_value), no e-paper refresh is
-                // in flight (the render comes later), and the radio is idle — BLE builds
-                // enable the controller only inside transport_publish below, WiFi builds
-                // are past the reading-publish TX burst (500 ms settle) and doze between
-                // beacons. The old position sampled mid-load right after the reading and
+                // powered down (0x36e0 in the humidity on_value) and no e-paper refresh is
+                // in flight (the render comes later). Timer wakes keep the radio off until
+                // transport_start below, so the sample precedes any TX burst; cold boot and
+                // setup drain their connect/publish burst first (500 ms settle above) and doze
+                // between beacons. The old position sampled mid-load right after the reading and
                 // read the sagging cell, reporting a charged battery as 4-7 %. One
                 // 3-sample window -> one averaged publish through the on_value guard; it
                 // feeds the normal-page render below, MQTT (state publishes immediately
-                // on publish_state, broker already connected), and the BTHome payload
+                // on publish_state once the radio is up), and the BTHome payload
                 // (whose adv snapshot is taken inside transport_publish below).
                 for (int i = 0; i < 3; i++) {
                   if (id(battery_voltage)->is_ready())
@@ -688,6 +711,7 @@ script:
                   delay(100);
                 }
             - switch.turn_off: vbat_gate   # sampling done: renders and publishes use the stored state
+            - script.execute: transport_start
             - script.execute: transport_publish
             - if:
                 condition:
@@ -703,6 +727,8 @@ script:
                             condition:
                               lambda: 'return id(allow_sleep);'
                             timeout: 150s   # cold boot: transport bound (60 s) + 60 s config window + margin
+                        - script.execute: transport_quiesce
+                        - script.wait: transport_quiesce
                         - display.page.show: page_normal
                         - script.execute: render_normal_page
                       else:
@@ -719,6 +745,12 @@ script:
                 condition:
                   lambda: 'return id(allow_sleep) || id(setup_mode);'
                 timeout: 70s
+            - if:
+                condition:
+                  lambda: 'return !id(setup_mode) && !id(transport_quiesced);'
+                then:
+                  - script.execute: transport_quiesce
+                  - script.wait: transport_quiesce
             - if:
                 condition:
                   lambda: 'return id(allow_sleep);'
@@ -930,7 +962,7 @@ interval:
             id(boot_ready_ms) = millis();   // all-components-ready anchor; 60 s bound = dead transport still counts
           const bool window_hold = ${config_window} && id(cold_boot) &&
               (id(boot_ready_ms) == 0 || (millis() - id(boot_ready_ms)) < 60000UL);
-          id(allow_sleep) = id(transport_ready) && !window_hold && !id(frc_busy);
+          id(allow_sleep) = (id(transport_ready) || id(transport_quiesced)) && !window_hold && !id(frc_busy);
   - interval: 500ms
     then:
       - lambda: |-
@@ -949,13 +981,12 @@ interval:
                   id(epaper_display).update();
                   id(epaper_display)->commit_render(sig, false);
                 }
-  - interval: 1s
-    then:
       - if:
           condition:
             and:
               - lambda: 'return id(wake_finished) && id(reading_done) && !id(setup_mode);'
               - lambda: 'return !isnan(id(battery_percent).state);'
+              - lambda: 'return id(transport_quiesced);'
               - display.is_displaying_page: page_normal
           then:
             - script.execute: render_normal_page

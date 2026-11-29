@@ -8,10 +8,8 @@ substitutions:
 # on every wake. The BTHome encoder trims over-long names to fit the 31-byte
 # payload, so a 16-char room label is safe (≈9 chars remain visible).
 
-# WiFi exists only for setup and the cold-boot config window (co2-node-setup.yaml);
-# timer wakes never enable it — the rail stays cold and BLE carries the data.
-wifi:
-  enable_on_boot: false
+# WiFi is owned by co2-node-setup.yaml (enable_on_boot: false); timer wakes never
+# enable it — the rail stays cold and BLE carries the data.
 captive_portal:
   # BLE nodes have no MQTT and are provisioned over the setup AP: keep the
   # readings + setup view on that page instead of the WiFi-join-only page.
@@ -56,6 +54,9 @@ script:
       - lambda: 'id(bthome)->set_name(id(room_label).state);'
       - ble.enable:
       - lambda: 'id(bthome).publish();'
+  - id: !extend transport_quiesce
+    then:
+      - lambda: 'id(transport_quiesced) = true;'
 
 interval:
   - interval: 100ms

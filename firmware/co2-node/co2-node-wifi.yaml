@@ -5,13 +5,17 @@
 
 substitutions:
   mqtt_broker_compile: "homeassistant.local"   # placeholder; runtime config overrides before enable
+  light_sleep_enabled: "true"   # timer wakes light-sleep the SCD41 measurement with the radio off
 
 # Note: discovery identifiers use the MAC address and node name. This makes
 # every generic build distinct in Home Assistant with no per-unit firmware.
 
 esphome:
   includes: [sntp_poll.h]
-
+  on_boot:
+    - priority: 790   # after base cold_boot (795), before base 750/100 readers
+      then:
+        - lambda: 'id(allow_light_sleep) = ${light_sleep_enabled} && !id(cold_boot);'
 globals:
   - id: mqtt_optional
     type: bool
@@ -48,11 +52,25 @@ mqtt:
     then:
       - lambda: 'ESP_LOGI("boot", "mqtt connected");'
 
+script:
+    - id: !extend transport_start
+      then:
+        - wifi.enable:
+    - id: !extend transport_quiesce
+      then:
+        - delay: 1000ms   # let the MQTT connect/discovery/state-resend burst drain
+        - wifi.disable:
+        - lambda: 'id(transport_quiesced) = true;'
+        - wait_until:
+            condition:
+              lambda: 'return id(wifi_component).is_disabled();'
+            timeout: 2s
 interval:
   - interval: 1s
     then:
       - lambda: |-
           if (id(setup_mode)) return;      // setup window: setup's own interval owns allow_sleep
+          if (id(transport_quiesced)) return;   // intentional radio-off after the publish drain; keep the latched gate
           // Sleep only when the wake actually delivered what it can deliver:
           //  - WiFi associated (nothing can be published without it)
           //  - MQTT connected, unless no broker is configured (local-only)

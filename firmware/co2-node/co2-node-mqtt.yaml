@@ -15,7 +15,7 @@ esphome:
             m->set_username(id(mqtt_username).state);
             m->set_password(id(mqtt_password).state);
             id(mqtt_optional) = id(mqtt_broker).state.empty();
-            if (!id(mqtt_optional)) {
+            if (!id(mqtt_optional) && (id(cold_boot) || id(setup_mode))) {
               m->enable();
               id(mqtt_save_deadline) = millis() + 15000;   // -> "failed" if the broker never answers
             }
@@ -134,6 +134,14 @@ script:
           id(mqtt_password).make_call().set_value("").perform();
           id(mqtt_port).make_call().set_value("1883").perform();
 
+  - id: !extend transport_start
+    then:
+      - lambda: |-
+          auto *m = id(mqtt_client);
+          if (!id(mqtt_optional)) {
+            m->enable();
+            id(mqtt_save_deadline) = millis() + 15000;
+          }
 interval:
   - interval: 30s
     then:
