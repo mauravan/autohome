@@ -13,11 +13,15 @@ class WaveformEPaperSSD1683 : public epaper_spi::EPaperSSD1683 {
  public:
   using epaper_spi::EPaperSSD1683::EPaperSSD1683;
   void set_full_refresh(bool full) { this->full_ = full; }
+  void sleep_panel();
+  bool is_asleep() const { return this->asleep_; }
 
  protected:
   void refresh_screen(bool partial) override;
   void deep_sleep() override;
+  bool reset() override;
   bool full_{true};
+  bool asleep_{false};
 };
 
 // Mode 2 leaves ghosting behind; one Mode 1 refresh clears it. Overridden at boot from the
@@ -53,6 +57,14 @@ class RuntimeEPaper : public display::Display,
   void setup() override;
   void update() override;
   void dump_config() override;
+  void sleep_panel() {
+    if (this->active_ != nullptr)
+      this->active_->sleep_panel();
+  }
+  bool is_panel_asleep() const {
+    return this->active_ != nullptr && this->active_->is_asleep();
+  }
+  void on_safe_shutdown() override;
 
   int get_width() override;
   int get_height() override;

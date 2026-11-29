@@ -20,6 +20,8 @@ static const uint16_t SCD4X_CMD_READ_MEASUREMENT = 0xec05;
 static const uint16_t SCD4X_CMD_PERFORM_FORCED_CALIBRATION = 0x362f;
 static const uint16_t SCD4X_CMD_STOP_MEASUREMENTS = 0x3f86;
 static const uint16_t SCD4X_CMD_FACTORY_RESET = 0x3632;
+static const uint16_t SCD4X_CMD_POWER_DOWN = 0x36e0;
+static const uint16_t SCD4X_CMD_WAKE_UP = 0x36f6;
 static const float SCD4X_TEMPERATURE_OFFSET_MULTIPLIER = (1 << 16) / 175.0f;
 
 void SCD4XComponent::setup() {
@@ -29,11 +31,33 @@ void SCD4XComponent::setup() {
   this->set_timeout(1000, [this]() { this->identify_(IDENTIFY_ATTEMPTS); });
 }
 
+void SCD4XComponent::wake_up() {
+  // The SCD4x does not acknowledge wake_up; a NACK here is expected and not an error.
+  this->write_command(SCD4X_CMD_WAKE_UP);
+  delay(30);  // datasheet max wake_up command duration
+  this->powered_down_ = false;
+}
+
+bool SCD4XComponent::power_down() {
+  if (this->powered_down_)
+    return true;
+  if (!this->write_command(SCD4X_CMD_POWER_DOWN)) {
+    ESP_LOGW(TAG, "power_down command not acknowledged");
+    return false;
+  }
+  this->powered_down_ = true;
+  ESP_LOGD(TAG, "powered down");
+  return true;
+}
+
+void SCD4XComponent::on_safe_shutdown() { this->power_down(); }
+
 void SCD4XComponent::identify_(uint8_t attempts_left) {
   // One NAK must not cost the whole wake: mark_failed() makes every later component.update a silent
   // no-op (UpdateComponentAction::play returns when the component is not ready), so a rail sag under
   // the boot render would otherwise leave the panel full of placeholders until the next wake.
   this->status_clear_error();
+  this->wake_up();
   if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
     ESP_LOGE(TAG, "Failed to stop measurements");
     this->error_code_ = COMMUNICATION_FAILED;
@@ -181,6 +205,8 @@ void SCD4XComponent::update() {
     ESP_LOGW(TAG, "Update requested before identification finished; skipped");
     return;
   }
+  if (this->powered_down_)
+    this->wake_up();  // a component.update after finish_wake/calibration must wake the sensor first
 
   if (this->ambient_pressure_source_ != nullptr) {
     float pressure = this->ambient_pressure_source_->state;
@@ -239,6 +265,7 @@ void SCD4XComponent::update() {
 }
 
 bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentration) {
+  this->wake_up();
   /*
     Operate the SCD4x in the operation mode later used in normal sensor operation (periodic measurement, low power
     periodic measurement or single shot) for > 3 minutes in an environment with homogeneous and constant CO2
@@ -272,6 +299,7 @@ bool SCD4XComponent::perform_forced_calibration(uint16_t current_co2_concentrati
 }
 
 bool SCD4XComponent::factory_reset() {
+  this->wake_up();
   if (!this->write_command(SCD4X_CMD_STOP_MEASUREMENTS)) {
     ESP_LOGE(TAG, "Failed to stop measurements");
     this->status_set_warning();
@@ -316,6 +344,7 @@ bool SCD4XComponent::update_ambient_pressure_compensation_(uint16_t pressure_in_
 }
 
 bool SCD4XComponent::start_measurement_() {
+  this->powered_down_ = false;
   uint16_t measurement_command = SCD4X_CMD_START_CONTINUOUS_MEASUREMENTS;
   switch (this->measurement_mode_) {
     case PERIODIC:

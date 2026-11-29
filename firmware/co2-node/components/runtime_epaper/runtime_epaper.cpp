@@ -66,12 +66,29 @@ void RuntimeEPaper::clear_prev_co2() {
    epaper_spi::EPaperSSD1683::refresh_screen(!full);
  }
 
- void WaveformEPaperSSD1683::deep_sleep() {
-   // Panel VCC is permanently on. Mode 2 (lose RAM) is the idle state: every refresh rewrites the
-   // full window (full_update_every_ == 1), so retained RAM is never read.
-   ESP_LOGD(TAG, "Deep sleep mode 2");
-   this->cmd_data(0x10, {0x03});
- }
+void WaveformEPaperSSD1683::sleep_panel() {
+  if (this->asleep_)
+    return;
+  // RuntimeEPaper::update() gives up after 15 s; a refresh may still be in flight.
+  // The controller ignores 0x10 while BUSY, so wait (bounded) before commanding sleep.
+  uint32_t start = millis();
+  while (this->busy_pin_ != nullptr && this->busy_pin_->digital_read() && millis() - start < 5000)
+    delay(1);
+  this->deep_sleep();
+}
+
+void WaveformEPaperSSD1683::deep_sleep() {
+  // Panel VCC is permanently on. Mode 2 (lose RAM) is the idle state: every refresh rewrites the
+  // full window (full_update_every_ == 1), so retained RAM is never read.
+  ESP_LOGD(TAG, "Deep sleep mode 2");
+  this->cmd_data(0x10, {0x03});
+  this->asleep_ = true;
+}
+
+bool WaveformEPaperSSD1683::reset() {
+  this->asleep_ = false;
+  return epaper_spi::EPaperSSD1683::reset();
+}
 
 bool RuntimeEPaper::take_full_refresh_() {
   if (this->force_full_ || render_state.panel_magic != RENDER_MAGIC) {
@@ -149,6 +166,8 @@ void RuntimeEPaper::update() {
   if (!this->active_->is_updating())
     render_state.panel_magic = RENDER_MAGIC;  // the panel now shows this image
 }
+
+void RuntimeEPaper::on_safe_shutdown() { this->sleep_panel(); }
 
 void RuntimeEPaper::apply_panel_change() {
   if (this->active_ == nullptr || this->requested_panel_ == this->panel_)

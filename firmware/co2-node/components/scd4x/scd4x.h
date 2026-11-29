@@ -27,6 +27,13 @@ class SCD4XComponent final : public PollingComponent, public sensirion_common::S
   void setup() override;
   void dump_config() override;
   void update() override;
+  void on_safe_shutdown() override;
+
+  /// Power-cycled single-shot helpers. power_down() is idempotent; wake_up() ignores the
+  /// wake_up NACK (datasheet 3.10.4) and waits the 30 ms max command duration.
+  bool power_down();
+  void wake_up();
+  bool is_powered_down() const { return this->powered_down_; }
 
   void set_automatic_self_calibration(bool asc) { enable_asc_ = asc; }
   void set_altitude_compensation(uint16_t altitude) { altitude_compensation_ = altitude; }
@@ -62,6 +69,7 @@ class SCD4XComponent final : public PollingComponent, public sensirion_common::S
   uint16_t ambient_pressure_{0};  // Per datasheet, valid values are 700 to 1200 hPa; 0 is a valid sentinel value
   bool initialized_{false};
   bool skip_setup_identify_{false};  // vendored: see set_skip_setup_identify
+  bool powered_down_{false};
   bool enable_asc_{false};
   ErrorCode error_code_;
   MeasurementMode measurement_mode_{PERIODIC};

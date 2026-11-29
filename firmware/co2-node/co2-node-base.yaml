@@ -11,7 +11,14 @@ external_components:
 
 esphome:
   on_shutdown:
-    - switch.turn_off: vbat_gate   # deep_sleep run_duration failsafe bypasses finish_wake; gate must not stay on
+    - switch.turn_off: vbat_gate   # run_duration failsafe bypasses finish_wake; gate must not stay on
+    - lambda: |-
+        // Component on_safe_shutdown() hooks have already run: SCD41 power_down (ACKed),
+        // panel mode-2 command sent. Visible with `-s log_level DEBUG` (default NONE).
+        ESP_LOGI("power", "sleep entry: scd41_pd=%d panel_pd_cmd=%d vbat_gate=%d",
+                 (int) id(scd41_sensor)->is_powered_down(),
+                 (int) id(epaper_display)->is_panel_asleep(),
+                 (int) id(vbat_gate).state);
   on_boot:
     - priority: 795      # after globals restore (800); before ble/display 790 and base 750
       then:
@@ -86,6 +93,7 @@ esphome:
                     light_sleep_ms(1050 - elapsed);
                   for (int attempt = 0; attempt < 4 && !id(scd41_sensor)->initialized_; attempt++) {
                     id(scd41_sensor)->status_clear_error();
+                    id(scd41_sensor)->wake_up();
                     if (id(scd41_sensor)->write_command((uint16_t) 0x3f86)) {  // stop_periodic_measurement (defensive; fresh POR)
                       light_sleep_ms(550);   // datasheet: 500 ms after stop
                       if (id(scd41_sensor)->configure_())
@@ -354,9 +362,6 @@ sensor:
               id(last_reading_millis) = millis();   // anchor for "last updated" wall-time back-computation
           - lambda: |-
               ESP_LOGI("publish", "readings co2=%.0f ppm temp=%.2f C hum=%.2f %%", id(co2_value).state, id(temperature_value).state, x);
-          - lambda: |-
-              // SCD41 -> power_down (0x36e0); the next wake re-runs SCD41 identification (on_boot priority 100).
-              id(scd41_sensor)->write_command((uint16_t) 0x36e0);
           - script.execute: finish_wake
   - platform: adc
     id: battery_voltage
@@ -563,7 +568,7 @@ script:
             lambda: 'return id(boot_readings_done);'
           timeout: 60s
       - delay: 1s
-      - lambda: 'id(scd41_sensor)->write_command((uint16_t) 0x36f6);'
+      - lambda: 'id(scd41_sensor)->wake_up();'
       - delay: 1s
       - lambda: |-
           float a = id(altitude).state;
@@ -573,6 +578,7 @@ script:
           }
       - component.update: scd41_sensor
       - delay: 6s
+      - lambda: 'id(scd41_sensor)->power_down();'
   - id: perform_frc
     mode: single
     then:
@@ -585,7 +591,7 @@ script:
                   lambda: 'return id(boot_readings_done);'
                 timeout: 60s
             - delay: 1s
-            - lambda: 'id(scd41_sensor)->write_command((uint16_t) 0x36f6);'
+            - lambda: 'id(scd41_sensor)->wake_up();'
             - delay: 1s
             - lambda: 'id(scd41_sensor)->write_command((uint16_t) 0x219d);'
             - delay: 6s
@@ -597,6 +603,7 @@ script:
             - lambda: 'id(scd41_sensor)->write_command((uint16_t) 0x3615);'
             - delay: 400ms
             - lambda: |-
+                id(scd41_sensor)->power_down();
                 id(epaper_display)->clear_prev_co2();
                 id(frc_busy) = false;
                 ESP_LOGI("frc", "forced calibration to %u ppm applied and persisted", (unsigned) ((uint16_t) id(frc_reference).state));
@@ -686,6 +693,13 @@ script:
             lambda: 'return !id(wake_finished);'
           then:
             - lambda: 'id(wake_finished) = true;'
+            - lambda: |-
+                // One power-down point for every wake, including the no-reading and failsafe
+                // paths. Runs before the settle delay and the quiet battery sample so the
+                // SCD41 is not idling during transport, render or the ADC window.
+                if (!id(scd41_sensor)->power_down()) {
+                  ESP_LOGW("power", "SCD41 power-down NACK; retried at sleep entry");
+                }
             - if:
                 condition:
                   lambda: 'return id(cold_boot) || id(setup_mode);'
@@ -695,11 +709,10 @@ script:
                   - delay: 100ms   # timer wake: SCD41 power-down settle; the radio is still off
             - lambda: |-
                 // Sample the cell at the wake's quietest moment: the SCD41 is already
-                // powered down (0x36e0 in the humidity on_value) and no e-paper refresh is
-                // in flight (the render comes later). Timer wakes keep the radio off until
-                // transport_start below, so the sample precedes any TX burst; cold boot and
-                // setup drain their connect/publish burst first (500 ms settle above) and doze
-                // between beacons. The old position sampled mid-load right after the reading and
+                // powered down and no e-paper refresh is in flight (the render comes later).
+                // Timer wakes keep the radio off until transport_start below, so the sample
+                // precedes any TX burst; cold boot and setup drain their connect/publish burst
+                // first (500 ms settle above) and doze between beacons. The old position sampled mid-load right after the reading and
                 // read the sagging cell, reporting a charged battery as 4-7 %. One
                 // 3-sample window -> one averaged publish through the on_value guard; it
                 // feeds the normal-page render below, MQTT (state publishes immediately
