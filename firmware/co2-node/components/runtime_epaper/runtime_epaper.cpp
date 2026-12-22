@@ -133,7 +133,7 @@ void RuntimeEPaper::setup() {
                                        // is chosen in refresh_screen() instead
   }
   this->small_.set_reset_duration(2);
-  this->large_.set_reset_duration(10);
+  this->large_.set_reset_duration(2);
   this->apply_rotations_();
 
   this->panel_ = this->requested_panel_;

@@ -165,15 +165,15 @@ ota:
     password: "${ota_password}"   # production NONE; DEBUG via `-s log_level DEBUG` (logging costs CPU + UART power)
 
 i2c:
-  sda: GPIO1
-  scl: GPIO21   # was GPIO3; freed GPIO3 (ADC1_CH3) for the battery sense line
+  sda: GPIO0
+  scl: GPIO1
   scan: false   # no boot-time bus probe: saves a few transactions + delay
   sda_pullup_enabled: false   # breakout 10k pulls to SCD41 VDD; internal pulls unneeded (rail is permanently powered)
   scl_pullup_enabled: false
 
 spi:
-  clk_pin: GPIO4
-  mosi_pin: GPIO6
+  clk_pin: GPIO6
+  mosi_pin: GPIO5
 
 font:
   - file: "fonts/Roboto-Regular.ttf"
@@ -829,8 +829,8 @@ display:
   - platform: runtime_epaper
     id: epaper_display
     cs_pin: GPIO7
-    dc_pin: GPIO5
-    reset_pin: GPIO0
+    dc_pin: GPIO8
+    reset_pin: GPIO9
     busy_pin: GPIO10
     update_interval: never
     pages:

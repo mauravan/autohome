@@ -45,15 +45,15 @@ are board-specific and not identified here.
 
 | Module | Pin / signal | Connect to | Notes |
 |---|---|---|---|
-| SCD41 sensor | SDA | GPIO1 | I²C. Breakouts commonly have 10 kΩ pull-ups to VDD; ESPHome internal pulls are disabled so the unpowered sensor is not back-fed. |
-| SCD41 sensor | SCL | GPIO21 | I²C. GPIO21 is UART0 TX; ROM boot text may toggle it during reset. Logger uses native USB (GPIO18/19), not UART0. |
+| SCD41 sensor | SDA | GPIO0 | I²C. Breakouts commonly have 10 kΩ pull-ups to VDD; ESPHome internal pulls are disabled so the unpowered sensor is not back-fed. |
+| SCD41 sensor | SCL | GPIO1 | I²C. Internal pull-ups remain disabled (see SDA note). |
 | SCD41 sensor | VDD | 3V3 (always on) | Board 3V3 rail; no switch. |
 | SCD41 sensor | GND | ESP32-C3 GND | Common ground. |
-| E-paper display | DIN (MOSI) | GPIO6 | SPI data to display; no MISO connection. |
-| E-paper display | CLK (SCK) | GPIO4 | SPI clock. |
+| E-paper display | DIN (MOSI) | GPIO5 | SPI data to display; no MISO connection. |
+| E-paper display | CLK (SCK) | GPIO6 | SPI clock. |
 | E-paper display | CS | GPIO7 | Do not drive while display power is off. |
-| E-paper display | DC | GPIO5 | Do not drive while display power is off. |
-| E-paper display | RST | GPIO0 | Do not drive while display power is off. |
+| E-paper display | DC | GPIO8 | Do not drive while display power is off. |
+| E-paper display | RST | GPIO9 | Do not drive while display power is off. |
 | E-paper display | BUSY | GPIO10 | BUSY is high during update; display update blocks until it falls. |
 | E-paper display | VCC | 3V3 (always on) | Board 3V3 rail; panel enters deep-sleep mode 2 after each refresh. |
 | E-paper display | GND | ESP32-C3 GND | Common ground. |
@@ -61,7 +61,7 @@ are board-specific and not identified here.
 | Battery-management board | GND | ESP32-C3 GND | Common ADC reference. |
 | VBAT sense gate | Gate | GPIO20 | Enables the VBAT divider; firmware drives high while awake, external pull-down holds it off in deep sleep. |
 
-GPIO2 / GPIO8 / GPIO9 remain unused (boot strapping, onboard LED, BOOT button).
+GPIO4 and GPIO21 remain unused; GPIO2 stays unused as a strapping pin; GPIO8 drives DC and GPIO9 drives display RST (both are ESP32-C3 strapping pins / onboard LED / BOOT button on the devkit).
 
 ### If it works 1–2 wakes then sticks on BOOTING
 
@@ -71,7 +71,7 @@ EPD refresh + SCD41 load; the next reset fires with a half-charged SCD41 / unsea
 `deep_sleep.enter` is only reached via the failsafe. Check in this order:
 
 1. Scope/meter the 3V3 rail at reset: must be stable 3.3 V **before** any I2C or EPD render.
-2. Check the permanent 3V3 rail is stable at the SCD41 and EPD before I2C/SPI activity. If cycling recovers after reseating power, the rail or its wiring is the fault — not SCL21.
+2. Check the permanent 3V3 rail is stable at the SCD41 and EPD before I2C/SPI activity. If cycling recovers after reseating power, the rail or its wiring is the fault — not SCL1.
 3. In the DEBUG logs (`hardware_uart: USB_SERIAL_JTAG`, USB-C serial): `wakeup_cause`, `scd4x` `Failed to stop measurements` / `Data not ready` (sensor not up), `Timeout while displaying image!` (EPD BUSY stuck).
 4. Revert to `logger: level: NONE` + `sleep_duration: 5min` once stable — DEBUG logging over USB costs wake time.
 
