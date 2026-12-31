@@ -4,6 +4,7 @@
 #ifdef USE_ESP32
 
 #include <esp_bt.h>
+#include <cmath>
 #include <cstring>
 
 #include "esphome/core/hal.h"
@@ -53,6 +54,25 @@ void BTHomeAdv::dump_config() {
 float BTHomeAdv::get_setup_priority() const { return setup_priority::AFTER_BLUETOOTH; }
 
 static bool valid_float(float v) { return !std::isnan(v); }
+
+#ifndef CONFIG_BT_CONTROLLER_DISABLED
+void BTHomeAdv::set_tx_power_dbm(float dbm) {
+  if (std::isnan(dbm))
+    return;
+  float clamped = dbm < -12.f ? -12.f : (dbm > 9.f ? 9.f : dbm);
+  int idx = (int) std::round((clamped + 12.f) / 3.f);
+  if (idx < 0)
+    idx = 0;
+  if (idx > 7)
+    idx = 7;
+  static constexpr esp_power_level_t LEVELS[8] = {
+      ESP_PWR_LVL_N12, ESP_PWR_LVL_N9, ESP_PWR_LVL_N6, ESP_PWR_LVL_N3,
+      ESP_PWR_LVL_N0,  ESP_PWR_LVL_P3, ESP_PWR_LVL_P6, ESP_PWR_LVL_P9,
+  };
+  this->tx_power_ = LEVELS[idx];
+  this->tx_power_dbm_ = (int8_t) (-12 + idx * 3);
+}
+#endif
 
 void BTHomeAdv::publish() {
   this->done_ = false;
@@ -156,9 +176,9 @@ void BTHomeAdv::start_now_() {
   }
   this->adv_len_ = (uint8_t) (p - this->adv_);
 
-  ESP_LOGD(TAG, "advertising %uB (name '%s', co2=%.0f temp=%s hum=%s batt=%s)", this->adv_len_,
-           this->name_.c_str(), co2, temp_ok ? "ok" : "nan", hum_ok ? "ok" : "nan",
-           valid_float(batt) ? "ok" : "nan");
+  ESP_LOGD(TAG, "advertising %uB (name '%s', co2=%.0f temp=%s hum=%s batt=%s tx=%ddBm)",
+           this->adv_len_, this->name_.c_str(), co2, temp_ok ? "ok" : "nan", hum_ok ? "ok" : "nan",
+           valid_float(batt) ? "ok" : "nan", (int) this->tx_power_dbm_);
 
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
   {

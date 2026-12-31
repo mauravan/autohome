@@ -11,7 +11,6 @@ from esphome.const import (
     CONF_INTERVAL,
     CONF_NAME,
     CONF_TEMPERATURE,
-    CONF_TX_POWER,
 )
 CONF_BATTERY = "battery"
 DEPENDENCIES = ["esp32", "esp32_ble"]
@@ -34,11 +33,6 @@ CONFIG_SCHEMA = cv.Schema(
         cv.Optional(CONF_INTERVAL, default="100ms"): cv.All(
             cv.positive_time_period_milliseconds,
             cv.Range(min=cv.TimePeriod(milliseconds=20), max=cv.TimePeriod(milliseconds=10240)),
-        ),
-        cv.OnlyWithout(CONF_TX_POWER, "esp32_hosted", default="0dBm"): cv.All(
-            cv.conflicts_with_component("esp32_hosted"),
-            cv.decibel,
-            cv.enum(esp32_ble.TX_POWER_LEVELS, int=True),
         ),
     }
 ).extend(cv.COMPONENT_SCHEMA)
@@ -71,8 +65,6 @@ async def to_code(config):
 
     cg.add(var.set_duration_ms(config[CONF_DURATION]))
     cg.add(var.set_interval_ms(config[CONF_INTERVAL]))
-    if CONF_TX_POWER in config:
-        cg.add(var.set_tx_power(config[CONF_TX_POWER]))
 
     add_idf_sdkconfig_option("CONFIG_BT_ENABLED", True)
     add_idf_sdkconfig_option("CONFIG_BT_BLUEDROID_ENABLED", True)

@@ -37,7 +37,26 @@ bthome_adv:
   battery: battery_percent
   duration: 2000ms
   interval: 100ms
-  tx_power: 9dBm
+
+number:
+  - platform: template
+    id: ble_tx_power
+    name: "dBm · BLE transmit power"
+    internal: true
+    entity_category: config
+    disabled_by_default: true
+    optimistic: true
+    restore_value: true
+    min_value: -12
+    max_value: 9
+    step: 3
+    initial_value: 9
+    unit_of_measurement: " "   # blank, not empty: the config page prints "undefined" when uom is absent; unit moved into name
+    mode: box
+    set_action:
+      then:
+        - lambda: 'id(ble_tx_power).publish_state(x);'
+        - lambda: 'id(bthome)->set_tx_power_dbm(x);'
 
 esphome:
   on_boot:
@@ -51,12 +70,16 @@ esphome:
 script:
   - id: !extend transport_publish
     then:
+      - lambda: 'id(bthome)->set_tx_power_dbm(id(ble_tx_power).state);'
       - lambda: 'id(bthome)->set_name(id(room_label).state);'
       - ble.enable:
       - lambda: 'id(bthome).publish();'
   - id: !extend transport_quiesce
     then:
       - lambda: 'id(transport_quiesced) = true;'
+  - id: !extend reset_extra
+    then:
+      - lambda: 'id(ble_tx_power).make_call().set_value(9).perform();'
 
 interval:
   - interval: 100ms

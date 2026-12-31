@@ -24,7 +24,7 @@ class BTHomeAdv : public Component {
   void set_duration_ms(uint32_t ms) { this->duration_ms_ = ms; }
   void set_interval_ms(uint32_t ms) { this->interval_ms_ = ms; }
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
-  void set_tx_power(int level) { this->tx_power_ = (esp_power_level_t) level; }
+  void set_tx_power_dbm(float dbm);
 #endif
 
   void setup() override;
@@ -57,6 +57,7 @@ class BTHomeAdv : public Component {
 #ifndef CONFIG_BT_CONTROLLER_DISABLED
   esp_power_level_t tx_power_{ESP_PWR_LVL_N0};
 #endif
+  int8_t tx_power_dbm_{0};
 
   esp_ble_adv_params_t ble_adv_params_{};
   uint8_t adv_[31]{};
