@@ -13,15 +13,23 @@ class WaveformEPaperSSD1683 : public epaper_spi::EPaperSSD1683 {
  public:
   using epaper_spi::EPaperSSD1683::EPaperSSD1683;
   void set_full_refresh(bool full) { this->full_ = full; }
+  void set_custom_partial_lut(bool enabled) { this->custom_partial_lut_ = enabled; }
+  void set_gdey_42(bool enabled) { this->gdey_42_ = enabled; }
   void sleep_panel();
   bool is_asleep() const { return this->asleep_; }
 
  protected:
   void refresh_screen(bool partial) override;
+  bool transfer_data() override;
+  bool initialise(bool partial) override;
+  void power_off() override;
   void deep_sleep() override;
   bool reset() override;
   bool full_{true};
+  bool custom_partial_lut_{false};
+  bool gdey_42_{false};
   bool asleep_{false};
+  bool reseed_red_after_refresh_{false};
 };
 
 // Mode 2 leaves ghosting behind; one Mode 1 refresh clears it. Overridden at boot from the
@@ -89,12 +97,14 @@ class RuntimeEPaper : public display::Display,
       0x01, 0x03, 0xC7, 0x00, 0x00,
       0x18, 0x01, 0x80,
       0x11, 0x01, 0x03,
+      0x3C, 0x01, 0x01,
   };
   // SSD1683 400x300: driver output 299 (0x012B), temp sensor, data entry.
   static constexpr uint8_t INIT_42[] = {
       0x01, 0x03, 0x2B, 0x01, 0x00,
       0x18, 0x01, 0x80,
       0x11, 0x01, 0x03,
+      0x3C, 0x01, 0x01,
   };
 
   WaveformEPaperSSD1683 small_{"WeAct-1.54", 200, 200, INIT_154, sizeof(INIT_154)};

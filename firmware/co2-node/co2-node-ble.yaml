@@ -35,9 +35,9 @@ bthome_adv:
   temperature: temperature_value
   humidity: humidity_value
   battery: battery_percent
-  duration: 700ms
+  duration: 2000ms
   interval: 100ms
-  tx_power: 0dBm
+  tx_power: 9dBm
 
 esphome:
   on_boot:

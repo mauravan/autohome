@@ -2,6 +2,7 @@ substitutions:
   log_level: "NONE"
   ota_password: !secret ota_password
   config_window: "true"   # cold-boot config/provisioning hold; display-only builds set false
+  panel_42_restore_mode: RESTORE_DEFAULT_ON   # fresh NVS -> 4.2" panel; 1.54" builds override with RESTORE_DEFAULT_OFF
 
 external_components:
   - source:
@@ -268,6 +269,10 @@ globals:
     type: bool
     restore_value: false
     initial_value: 'false'   # set true by the BLE/display transport package (WiFi builds: never)
+  - id: normal_page_full_pending
+    type: bool
+    restore_value: false
+    initial_value: 'false'
   - id: boot_ms
     type: uint32_t
     restore_value: false
@@ -385,8 +390,8 @@ sensor:
         - lambda: |-
             // Li-ion OCV -> SoC, piecewise-linear (resting cell voltage). The anchors come from the
             // standard Li-ion OCV table (3.00 V = 0 % ... 4.20 V = 100 %) rescaled to this cell's
-            // usable range: 3.60 V = empty (cutoff), 4.00 V = full (charge target). 3.8 V ~ 7 %.
-            static const float V_TBL[] = {3.6000f, 3.7833f, 3.8267f, 3.8467f, 3.8567f, 3.8633f, 3.8733f, 3.8900f, 3.9067f, 3.9267f, 3.9533f, 4.0000f};
+            // usable range: 2.70 V = empty (cutoff), 4.20 V = full (charge target). 3.8 V ~ 62 %.
+            static const float V_TBL[] = {2.7000f, 3.3875f, 3.5500f, 3.6250f, 3.6625f, 3.6875f, 3.7250f, 3.7875f, 3.8500f, 3.9250f, 4.0250f, 4.2000f};
             static const float P_TBL[] = {0.0f,  5.0f, 10.0f, 20.0f, 30.0f, 40.0f, 50.0f, 60.0f, 70.0f, 80.0f, 90.0f, 100.0f};
             const int N = (int) (sizeof(V_TBL) / sizeof(V_TBL[0]));
             float v = x;
@@ -673,11 +678,18 @@ script:
           // A values-less glass (boot page, or a panel this firmware never committed) must be
           // repainted with the full waveform: the partial waveform cannot flip a mostly-changed
           // image, it only darkens it, and every later partial builds on that state.
-          const bool need_full = !id(epaper_display)->panel_has_values();
+          const bool page_switch_full = id(normal_page_full_pending);
+          const bool need_full = page_switch_full || !id(epaper_display)->panel_has_values();
           if (id(epaper_display)->needs_render(sig) || need_full) {
             ESP_LOGD("screen", "render sig=%08x full=%d", (unsigned) sig, (int) need_full);
-            if (need_full)
+            if (need_full) {
+              id(normal_page_full_pending) = false;
+              // Two full passes: the first clears QR/setup-page residue from the pigment,
+              // the second leaves the final sensor frame on the glass.
               id(epaper_display)->request_full_refresh();
+              id(epaper_display).update();
+              id(epaper_display)->request_full_refresh();
+            }
             id(epaper_display).update();
             id(epaper_display)->commit_render(sig, id(reading_done));
           } else {
@@ -819,7 +831,7 @@ switch:
     internal: true
     disabled_by_default: true
     optimistic: true
-    restore_mode: RESTORE_DEFAULT_OFF
+    restore_mode: ${panel_42_restore_mode}
     turn_on_action:
       - lambda: 'id(epaper_display)->set_panel_requested(true);'
     turn_off_action:

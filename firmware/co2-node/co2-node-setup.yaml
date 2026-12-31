@@ -47,6 +47,10 @@ globals:
     type: bool
     restore_value: true
     initial_value: 'false'
+  - id: setup_qr_on_glass
+    type: bool
+    restore_value: false
+    initial_value: 'false'   # last setup page drawn was a QR (vs the connecting cog)
 
 esphome:
   on_boot:
@@ -165,6 +169,7 @@ interval:
               - lambda: 'return id(cold_boot) || id(setup_mode);'
           then:
             - display.page.show: page_setup
+            - lambda: 'id(normal_page_full_pending) = true;'
   - interval: 1s
     then:
       - if:
@@ -172,19 +177,27 @@ interval:
             display.is_displaying_page: page_setup
           then:
             - lambda: |-
-                uint32_t sig = 0x424F4F54u;   // 'BOOT'
+                uint32_t sig = 0x53455450u;   // 'SETP'
                 auto mix = [&sig](uint32_t v) { sig = (sig ^ v) * 16777619u; };
                 const bool sta = id(wifi_component).is_connected();
+                const bool ap = id(wifi_component).is_ap_active();
+                bool has_ip = false;
                 mix((uint32_t) sta);
-                mix((uint32_t) id(wifi_component).is_ap_active());
+                mix((uint32_t) ap);
                 if (sta) {
                   auto ips = id(wifi_component).wifi_sta_ip_addresses();
-                  if (!ips.empty()) { char b[40]; ips[0].str_to(b); for (const char *p = b; *p; p++) mix((uint8_t) *p); }
+                  if (!ips.empty()) { has_ip = true; char b[40]; ips[0].str_to(b); for (const char *p = b; *p; p++) mix((uint8_t) *p); }
                 }
+                // page_setup draws the QR at the same centre as the connecting cog; a Mode 2
+                // partial over the cog ghosts it inside the QR modules and breaks scanning.
+                const bool qr_on_page = (sta && has_ip) || ap;
                 if (id(epaper_display)->needs_render(sig)) {
+                  if (qr_on_page && !id(setup_qr_on_glass))
+                    id(epaper_display)->request_full_refresh();
                   ESP_LOGD("screen", "setup render sig=%08x", (unsigned) sig);
                   id(epaper_display).update();
                   id(epaper_display)->commit_render(sig, false);
+                  id(setup_qr_on_glass) = qr_on_page;
                 }
 display:
   - id: !extend epaper_display
