@@ -183,8 +183,10 @@ interval:
                 }
                 if (id(epaper_display)->needs_render(sig)) {
                   ESP_LOGD("screen", "setup render sig=%08x", (unsigned) sig);
+                  id(epaper_display)->request_full_refresh();   // QR over the boot page is a near-full-screen change; never the partial LUT
                   id(epaper_display).update();
-                  id(epaper_display)->commit_render(sig, false);
+                  if (id(epaper_display)->last_update_ok())
+                    id(epaper_display)->commit_render(sig, false);
                 }
 display:
   - id: !extend epaper_display

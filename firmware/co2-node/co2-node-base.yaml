@@ -672,12 +672,13 @@ script:
             if (need_full)
               id(epaper_display)->request_full_refresh();
             id(epaper_display).update();
-            id(epaper_display)->commit_render(sig, id(reading_done));
+            if (id(epaper_display)->last_update_ok())
+              id(epaper_display)->commit_render(sig, id(reading_done));
           } else {
             ESP_LOGV("screen", "skip unchanged sig=%08x", (unsigned) sig);
           }
-          if (id(reading_done) && !isnan(id(co2_value).state))
-            id(epaper_display)->set_prev_co2((uint16_t) id(co2_value).state);   // CO2 fits uint16 (0–40000 ppm)
+          if (id(reading_done) && !isnan(id(co2_value).state) && id(epaper_display)->panel_has_values())
+            id(epaper_display)->set_prev_co2((uint16_t) id(co2_value).state);   // CO2 fits uint16 (0–40000 ppm); only when those values reached the glass
   - id: finish_wake
     mode: single
     then:
@@ -731,6 +732,14 @@ script:
                         - script.wait: transport_quiesce
                         - display.page.show: page_normal
                         - script.execute: render_normal_page
+                        - script.wait: render_normal_page
+                        - if:
+                            condition:
+                              lambda: 'return !id(epaper_display)->last_update_ok();'
+                            then:
+                              - delay: 1s
+                              - script.execute: render_normal_page
+                              - script.wait: render_normal_page
                       else:
                         - lambda: |-
                             // Never switch to the main screen before what it shows exists: a
@@ -979,7 +988,8 @@ interval:
                 if (id(epaper_display)->needs_render(sig)) {
                   ESP_LOGD("screen", "boot render sig=%08x", (unsigned) sig);
                   id(epaper_display).update();
-                  id(epaper_display)->commit_render(sig, false);
+                  if (id(epaper_display)->last_update_ok())
+                    id(epaper_display)->commit_render(sig, false);
                 }
       - if:
           condition:

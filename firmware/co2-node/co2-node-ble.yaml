@@ -76,6 +76,18 @@ script:
       - lambda: 'id(bthome).publish();'
   - id: !extend transport_quiesce
     then:
+      # Quiet both radios before the e-paper refresh that follows: a warm full refresh
+      # with a radio enabled aborts ~9 ms after the refresh command (BUSY falls
+      # instantly, glass unchanged — observed 2026-12-31), while renders with radios
+      # off work. WiFi may still be connected from the setup/config window even
+      # though BLE timer wakes never enable it.
+      - ble.disable:
+      - wifi.disable:
+      - wait_until:
+          condition:
+            lambda: 'return id(wifi_component).is_disabled();'
+          timeout: 2s
+      - delay: 200ms
       - lambda: 'id(transport_quiesced) = true;'
   - id: !extend reset_extra
     then:

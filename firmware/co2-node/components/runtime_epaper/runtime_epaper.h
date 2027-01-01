@@ -13,11 +13,25 @@ class WaveformEPaperSSD1683 : public epaper_spi::EPaperSSD1683 {
  public:
   using epaper_spi::EPaperSSD1683::EPaperSSD1683;
   void set_full_refresh(bool full) { this->full_ = full; }
+  void set_custom_partial_lut(bool enabled) { this->custom_partial_lut_ = enabled; }
+  void set_gdey_42(bool enabled) { this->gdey_42_ = enabled; }
+  // Set by refresh_screen() once the refresh command is on the wire; the outer pump holds
+  // the state machine until BUSY actually asserts (see RuntimeEPaper::update()).
+  bool refresh_issued() const { return this->refresh_issued_; }
+  void clear_refresh_issued() { this->refresh_issued_ = false; }
 
  protected:
   void refresh_screen(bool partial) override;
+  bool transfer_data() override;
+  bool initialise(bool partial) override;
+  void power_off() override;
   void deep_sleep() override;
+  bool reset() override;
   bool full_{true};
+  bool custom_partial_lut_{false};
+  bool gdey_42_{false};
+  bool refresh_issued_{false};
+  bool reseed_red_after_refresh_{false};
 };
 
 // Mode 2 leaves ghosting behind; one Mode 1 refresh clears it. Overridden at boot from the
@@ -49,6 +63,7 @@ class RuntimeEPaper : public display::Display,
   void set_partial_refreshes_before_full(uint16_t n) { this->partial_refresh_limit_ = n; }
   void force_render();
   void request_full_refresh() { this->force_full_ = true; }
+  bool last_update_ok() const { return this->last_update_ok_; }
   void set_rotation(display::DisplayRotation rotation) override;
   void setup() override;
   void update() override;
@@ -77,12 +92,14 @@ class RuntimeEPaper : public display::Display,
       0x01, 0x03, 0xC7, 0x00, 0x00,
       0x18, 0x01, 0x80,
       0x11, 0x01, 0x03,
+      0x3C, 0x01, 0x01,
   };
   // SSD1683 400x300: driver output 299 (0x012B), temp sensor, data entry.
   static constexpr uint8_t INIT_42[] = {
       0x01, 0x03, 0x2B, 0x01, 0x00,
       0x18, 0x01, 0x80,
       0x11, 0x01, 0x03,
+      0x3C, 0x01, 0x01,
   };
 
   WaveformEPaperSSD1683 small_{"WeAct-1.54", 200, 200, INIT_154, sizeof(INIT_154)};
@@ -92,6 +109,7 @@ class RuntimeEPaper : public display::Display,
 
   WaveformEPaperSSD1683 *active_{nullptr};
   bool force_full_{false};
+  bool last_update_ok_{false};
   uint16_t partial_refresh_limit_{DEFAULT_PARTIAL_REFRESHES_BEFORE_FULL};
   GPIOPin *dc_pin_{nullptr};
   GPIOPin *reset_pin_{nullptr};
