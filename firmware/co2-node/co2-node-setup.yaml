@@ -69,6 +69,8 @@ esphome:
               // cold boot: measurement (~35 s) + transport bound (60 s) + 60 s window + margin
               id(deep_sleep_id).set_run_duration(240000);
             }
+            ESP_LOGI("setup", "boot: provisioned=%d setup_mode=%d cold_boot=%d skip_window=%d",
+                     (int) id(provisioned), (int) id(setup_mode), (int) id(cold_boot), (int) id(skip_boot_window));
             if (id(skip_boot_window)) {
               // Freshly provisioned restart: the user just pressed Finish setup, skip the
               // 60 s post-ready hold on this first boot so it goes to sleep promptly.

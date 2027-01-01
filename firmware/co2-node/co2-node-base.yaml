@@ -735,7 +735,8 @@ script:
                     id(battery_voltage)->update();
                   delay(100);
                 }
-            - switch.turn_off: vbat_gate   # sampling done: renders and publishes use the stored state
+            # vbat_gate stays ON through the render: GPIO20 low aborts a 1.54" refresh
+            # (BUSY falls ~12 ms after 0x20; measured 2027-01-01). It is turned off at sleep entry.
             - script.execute: transport_start
             - script.execute: transport_publish
             - if:
@@ -780,6 +781,7 @@ script:
                 condition:
                   lambda: 'return id(allow_sleep);'
                 then:
+                  - switch.turn_off: vbat_gate   # only now: the panel needs the gate high while refreshing
                   - deep_sleep.enter: deep_sleep_id
                 else:
                   - lambda: |-

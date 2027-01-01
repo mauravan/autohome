@@ -59,7 +59,7 @@ are board-specific and not identified here.
 | E-paper display | GND | ESP32-C3 GND | Common ground. |
 | Battery-management board | ADC output (VBAT/2) | GPIO3 (ADC1_CH3) | Firmware multiplies the reading by 2 to report cell voltage. Keep this divider off GPIO2: GPIO2 is a boot-strapping pin. |
 | Battery-management board | GND | ESP32-C3 GND | Common ADC reference. |
-| VBAT sense gate | Gate | GPIO20 | Enables the VBAT divider; firmware drives high while awake, external pull-down holds it off in deep sleep. |
+| VBAT sense gate | Gate | GPIO20 | Enables the VBAT divider; firmware drives it high for the whole awake phase and turns it off only at sleep entry, external pull-down holds it off in deep sleep. **It must stay high whenever the panel refreshes**: GPIO20 low aborts a 1.54" refresh (BUSY falls ~12 ms after the refresh command, `Display update took ~130 ms`). |
 
 GPIO4 and GPIO21 remain unused; GPIO2 stays unused as a strapping pin; GPIO8 drives DC and GPIO9 drives display RST (both are ESP32-C3 strapping pins / onboard LED / BOOT button on the devkit).
 
@@ -72,8 +72,9 @@ EPD refresh + SCD41 load; the next reset fires with a half-charged SCD41 / unsea
 
 1. Scope/meter the 3V3 rail at reset: must be stable 3.3 V **before** any I2C or EPD render.
 2. Check the permanent 3V3 rail is stable at the SCD41 and EPD before I2C/SPI activity. If cycling recovers after reseating power, the rail or its wiring is the fault — not SCL1.
-3. In the DEBUG logs (`hardware_uart: USB_SERIAL_JTAG`, USB-C serial): `wakeup_cause`, `scd4x` `Failed to stop measurements` / `Data not ready` (sensor not up), `Timeout while displaying image!` (EPD BUSY stuck).
-4. Revert to `logger: level: NONE` + `sleep_duration: 5min` once stable — DEBUG logging over USB costs wake time.
+3. In the DEBUG logs (`hardware_uart: USB_SERIAL_JTAG`, USB-C serial): `wakeup_cause`, `setup: boot: provisioned=… setup_mode=… cold_boot=… skip_window=…`, `scd4x` `Failed to stop measurements` / `Data not ready` (sensor not up), `Timeout while displaying image!` (EPD BUSY stuck).
+4. **Stuck on the setup QR after provisioning**: if the log shows `e-paper refresh did not run (elapsed≈130ms busy_seen=1 …)` right after the normal page is shown, the refresh aborted — check that GPIO20 (`vbat_gate`) stays high until sleep entry (it gates the VBAT divider and a low level aborts a 1.54" refresh). The boot page renders fine with the gate high, which makes this look like a `page_normal`/radio problem when it is not.
+5. Revert to `logger: level: NONE` + `sleep_duration: 5min` once stable — DEBUG logging over USB costs wake time.
 
 ## Flash & verify (dev, ESP32-C3 SuperMini)
 
@@ -142,6 +143,7 @@ Same `co2-node-core.yaml` logic. When the C6 board is in hand, three changes:
 - `cpu_frequency: 80MHZ` — minimum for the C3.
 - `deep_sleep` after publish; SCD41 `power_down` (0x36e0) → ~1 µA between wakes (not specified by Sensirion; power-cycled single-shot mode is their equivalent).
 - E-paper VCC is permanently on; every refresh ends with SSD1681/SSD1683 deep-sleep mode 2 (`0x10 0x03`), so the panel idles at controller sleep current.
+- `vbat_gate` (GPIO20) stays on until sleep entry: the panel refresh needs it high (measured 2027-01-01). Only the VBAT divider draws through it while awake.
 
 ### Power budget (for battery sizing)
 
